@@ -1,6 +1,17 @@
+
 [package]
 name = "simp_engine"
 version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+bytemuck = { version = "1.21", features = ["derive"] }
+
+egui = "0.38.0"
+egui-winit = "0.38.0"
+egui-wgpu = "0.38.0"
+
+pollster = "1.0.3"
+wgpu = "30.0.2"
+winit = "0.30.13"
+glam = "0.30"
