@@ -1,193 +1,243 @@
 # SIMP Engine
 
-**SIMP Engine** is a custom 3D game engine written in Rust, built from the ground up with a focus on learning, flexibility, and understanding the fundamentals of game engine development.
+**SIMP Engine** — самостоятельный 3D-движок на Rust, предназначенный для создания и запуска полноценных 3D-игр без обязательного визуального редактора.
 
-The project aims to become a standalone 3D game engine with its own editor, rendering system, scene management, and runtime environment.
+Проект разрабатывается с упором на собственную архитектуру движка, компонентную систему, GPU-рендеринг и независимый Runtime.
 
-> **Status:** Early Development — Work in Progress
-
----
-
-## Overview
-
-SIMP Engine is designed as a modular 3D game engine. Its architecture separates the editor, scene management, rendering, and engine systems to make future development easier and more organized.
-
-The current version includes an initial editor interface and a working 3D viewport capable of rendering a scene containing multiple 3D objects.
-
-## Features
-
-### Currently Implemented
-
-- Custom engine architecture written in Rust.
-- 3D rendering powered by `wgpu`.
-- Editor interface built with `egui`.
-- 3D viewport integrated into the editor.
-- Scene management system.
-- Game objects and mesh representation.
-- Transform system with position, rotation, and scale.
-- Procedurally generated cube mesh.
-- 3D camera with perspective projection.
-- Directional lighting and Phong shading.
-- Hierarchy panel.
-- Inspector panel.
-- Project and Console panels.
-- Window and input system foundations.
-
-### Planned Features
-
-- 3D viewport grid and coordinate axes.
-- Editor camera controls.
-- Object selection.
-- Transform gizmos (Move, Rotate, Scale).
-- More primitive meshes and model importing.
-- Material and texture system.
-- Improved lighting and shadows.
-- Physics system.
-- Entity/component architecture.
-- Scene serialization and loading.
-- Asset management.
-- Play mode and standalone game runtime.
-- Scripting support.
+> **Статус проекта:** Active Development  
+> Движок находится в активной разработке. Архитектура и функциональность постепенно расширяются.
 
 ---
 
-## Technology Stack
+## Возможности
 
-| Technology | Purpose |
+### Core
+- Базовая структура Engine.
+- Управление жизненным циклом движка.
+- Инициализация и завершение работы.
+- Подсчёт времени между кадрами (`Delta Time`).
+- Учёт общего времени работы и количества кадров.
+
+### Runtime
+- Самостоятельный запуск игрового приложения.
+- Игровой цикл.
+- Управление окном через `winit`.
+- Обновление игровой сцены каждый кадр.
+- Интерфейс игрового приложения через `Application`.
+
+### Scene System
+- Система игровых сцен (`Scene`).
+- Игровые объекты (`GameObject`).
+- Компонентная архитектура.
+- Трансформации объектов.
+- Активная игровая камера.
+- Создание и удаление объектов во время выполнения.
+
+### Renderer
+- GPU-рендеринг на основе `wgpu`.
+- Собственные шейдеры на WGSL.
+- Отрисовка 3D-мешей.
+- Поддержка кубов и сфер.
+- Depth Buffer.
+- UV-координаты.
+- Текстурирование объектов.
+
+### Lighting
+- Направленный источник света (`DirectionalLight`).
+- Phong Lighting.
+- Specular Highlights.
+- Настраиваемые параметры освещения.
+
+### Materials
+- Система материалов (`Material`).
+- Настройка цвета поверхности (Albedo).
+- Настройка Specular.
+- Настройка Shininess.
+- Поддержка текстур в материалах.
+
+### Resources
+- Загрузка изображений PNG и JPEG.
+- Хранение данных текстур в CPU-памяти.
+- `TextureManager` для управления загруженными текстурами.
+- Кэширование текстур по пути к файлу.
+- Повторное получение уже загруженных текстур.
+
+---
+
+## Технологии
+
+| Технология | Назначение |
 |---|---|
-| Rust | Core programming language |
-| wgpu | GPU rendering |
-| WGSL | Graphics shaders |
-| egui | Editor user interface |
-| winit | Window management and events |
-| glam | 3D mathematics |
-| bytemuck | GPU data representation |
+| Rust | Основной язык программирования |
+| wgpu | GPU-рендеринг |
+| winit | Создание окна и обработка событий |
+| glam | Векторная и матричная математика |
+| WGSL | Язык GPU-шейдеров |
+| image | Загрузка и обработка изображений |
+| bytemuck | Работа с GPU-данными |
+| pollster | Выполнение асинхронной инициализации |
 
 ---
 
-## Project Architecture
+## Архитектура проекта
 
-The engine is organized into several independent systems.
+Проект постепенно разделяется на независимые подсистемы:
 
 ```text
 SIMP-Engine/
 │
 ├── assets/
-│   └── fonts/
+│   └── textures/
+│       └── checkerboard.png
 │
 ├── src/
 │   ├── main.rs
 │   │
 │   └── engine/
+│       ├── mod.rs
 │       ├── core.rs
-│       ├── input.rs
+│       ├── application.rs
 │       ├── window.rs
-│       │
-│       ├── editor/
-│       │   └── mod.rs
+│       ├── input.rs
 │       │
 │       ├── renderer/
-│       │   ├── camera.rs
 │       │   ├── gpu.rs
-│       │   ├── mod.rs
 │       │   └── shaders/
-│       │       └── triangle.wgsl
 │       │
-│       └── scene/
-│           ├── game_object.rs
-│           ├── mesh.rs
-│           ├── scene.rs
-│           ├── transform.rs
-│           └── mod.rs
+│       ├── scene/
+│       │   ├── scene.rs
+│       │   ├── game_object.rs
+│       │   ├── component.rs
+│       │   ├── transform.rs
+│       │   ├── mesh.rs
+│       │   ├── mesh_renderer.rs
+│       │   ├── camera.rs
+│       │   ├── directional_light.rs
+│       │   └── material.rs
+│       │
+│       └── resources/
+│           ├── mod.rs
+│           ├── texture.rs
+│           └── texture_manager.rs
 │
 ├── Cargo.toml
-├── Cargo.lock
 └── README.md
 ```
 
-### Main Systems
-
-**Core**
-
-Provides the foundation for engine-level functionality.
-
-**Editor**
-
-Contains the graphical editor interface, including the Hierarchy, Inspector, Viewport, Project, and Console panels.
-
-**Renderer**
-
-Responsible for GPU initialization, 3D rendering, camera calculations, and shader execution.
-
-**Scene**
-
-Manages scenes, game objects, meshes, and object transforms.
-
-**Input**
-
-Provides the foundation for keyboard and mouse input handling.
-
-**Window**
-
-Handles application window creation and window events.
+Структура отражает основные реализованные модули. По мере развития проекта она будет расширяться.
 
 ---
 
-## Getting Started
+## Демонстрация
 
-### Requirements
+Текущая тестовая сцена содержит:
 
-- Windows
-- [Rust](https://www.rust-lang.org/tools/install)
-- Cargo (included with Rust)
-- A GPU and graphics drivers compatible with `wgpu`
+- Красный глянцевый куб.
+- Куб с текстурой Checkerboard.
+- Синий глянцевый куб.
+- Золотую глянцевую сферу.
+- Игровую камеру.
+- Направленный источник света.
 
-### Clone the Repository
+В сцене проверяются материалы, освещение, текстурирование и вращение объектов.
 
-```powershell
+### Управление
+
+| Клавиша | Действие |
+|---|---|
+| `N` | Создать новый куб |
+| `M` | Удалить последний созданный куб |
+
+---
+
+## Установка и запуск
+
+### Требования
+
+- Rust.
+- Cargo.
+- Поддерживаемая графическая система для работы `wgpu`.
+
+Установить Rust можно с официального сайта:
+
+https://www.rust-lang.org/tools/install
+
+### Клонирование проекта
+
+```bash
 git clone https://github.com/Semeky/SIMP-Engine.git
+```
+
+Перейдите в папку проекта:
+
+```bash
 cd SIMP-Engine
 ```
 
-### Build the Project
+Запустите движок:
 
-```powershell
-cargo build
-```
-
-### Run the Engine
-
-```powershell
+```bash
 cargo run
 ```
 
----
+Для проверки проекта без запуска:
 
-## Development
-
-SIMP Engine is actively being developed. The architecture and features may change as the project evolves.
-
-The main development priorities are improving the editor, expanding the rendering system, implementing object interaction, and building the foundations for a complete game runtime.
+```bash
+cargo check
+```
 
 ---
 
-## Goals
+## Текущая разработка
 
-The long-term goal of SIMP Engine is to become a fully independent 3D game engine with:
+Основные направления дальнейшего развития:
 
-- A complete visual editor.
-- A flexible scene and object system.
-- A modern rendering pipeline.
-- Physics and collision systems.
-- Asset and resource management.
-- A standalone runtime for games.
+- [x] Базовая структура Engine.
+- [x] Runtime и игровой цикл.
+- [x] Оконная система.
+- [x] Система игровых сцен.
+- [x] GameObject и компонентная архитектура.
+- [x] Transform.
+- [x] GPU Renderer на базе wgpu.
+- [x] 3D-меши: куб и сфера.
+- [x] Камера.
+- [x] Directional Light.
+- [x] Phong Lighting.
+- [x] Система материалов.
+- [x] UV-координаты.
+- [x] Загрузка текстур.
+- [x] TextureManager и базовое кэширование.
+- [ ] Единая система ResourceManager.
+- [ ] Загрузка 3D-моделей.
+- [ ] Расширенная система материалов.
+- [ ] Система физики.
+- [ ] Аудиосистема.
+- [ ] Загрузка и управление игровыми проектами.
+- [ ] Расширение возможностей Runtime.
 
 ---
 
-## License
+## Принципы проекта
 
-License information has not yet been specified.
+SIMP Engine разрабатывается как самостоятельный игровой движок, а не как оболочка над готовым движком.
+
+Основные принципы:
+
+- **Rust First** — основная логика движка пишется на Rust.
+- **Modular Architecture** — функциональность разделена на независимые подсистемы.
+- **Runtime First** — запуск игры не должен зависеть от визуального редактора.
+- **Component-Based Design** — игровые объекты строятся на основе компонентов.
+- **GPU Rendering** — собственная система рендеринга на базе wgpu.
+- **Extensibility** — архитектура должна позволять постепенно добавлять новые возможности.
 
 ---
 
-**SIMP Engine** — Built from scratch with Rust.
+## Автор
+
+**Semeky**
+
+GitHub: https://github.com/Semeky
+
+---
+
+*SIMP Engine is an independent 3D game engine written in Rust.*
