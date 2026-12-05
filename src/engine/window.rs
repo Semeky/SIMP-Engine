@@ -1,3 +1,4 @@
+
 use std::sync::Arc;
 
 use winit::{
@@ -8,29 +9,54 @@ use winit::{
     window::{Window, WindowId},
 };
 
-use crate::engine::renderer::gpu::GpuRenderer;
+use crate::engine::{
+    application::Application,
+    core::Engine,
+    input::InputSystem,
+    renderer::gpu::GpuRenderer,
+    scene::Scene,
+};
 
-// ------------------------------------------------------------
-// ENGINE APP
-// ------------------------------------------------------------
-
-struct EngineApp {
-    window: Option<Arc<Window>>,
-    renderer: Option<GpuRenderer>,
+// Запасное приложение по умолчанию.
+struct DefaultApplication {
+    scene: Scene,
 }
 
-impl EngineApp {
+impl DefaultApplication {
     fn new() -> Self {
         Self {
-            window: None,
-            renderer: None,
+            scene: Scene::demo_scene(),
         }
     }
 }
 
-// ------------------------------------------------------------
-// APPLICATION HANDLER
-// ------------------------------------------------------------
+impl Application for DefaultApplication {
+    fn scene(&self) -> &Scene {
+        &self.scene
+    }
+}
+
+// Управление окном, движком и игровой сценой.
+struct EngineApp {
+    window: Option<Arc<Window>>,
+    renderer: Option<GpuRenderer>,
+
+    engine: Engine,
+    input: InputSystem,
+    application: Box<dyn Application>,
+}
+
+impl EngineApp {
+    fn new(application: Box<dyn Application>) -> Self {
+        Self {
+            window: None,
+            renderer: None,
+            engine: Engine::new(),
+            input: InputSystem::default(),
+            application,
+        }
+    }
+}
 
 impl ApplicationHandler for EngineApp {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
@@ -49,12 +75,19 @@ impl ApplicationHandler for EngineApp {
                 .expect("Failed to create window"),
         );
 
+        // Получаем сцену непосредственно из игрового приложения.
+        let scene = self.application.scene();
+
+        // Передаём игровую сцену GPU-рендереру.
         let renderer = pollster::block_on(
-            GpuRenderer::new(window.clone()),
+            GpuRenderer::new(window.clone(), scene),
         );
 
         self.window = Some(window);
         self.renderer = Some(renderer);
+
+        self.engine.initialize();
+        self.application.on_start();
 
         if let Some(window) = &self.window {
             window.request_redraw();
@@ -67,7 +100,7 @@ impl ApplicationHandler for EngineApp {
         window_id: WindowId,
         event: WindowEvent,
     ) {
-        let Some(window) = &self.window else {
+        let Some(window) = self.window.as_ref().cloned() else {
             return;
         };
 
@@ -75,13 +108,12 @@ impl ApplicationHandler for EngineApp {
             return;
         }
 
-        // Передаём событие интерфейсу egui.
-        if let Some(renderer) = &mut self.renderer {
-            renderer.handle_window_event(window, &event);
-        }
+        self.input.process_event(&event);
 
         match event {
             WindowEvent::CloseRequested => {
+                self.application.on_shutdown();
+                self.engine.shutdown();
                 event_loop.exit();
             }
 
@@ -94,8 +126,21 @@ impl ApplicationHandler for EngineApp {
             }
 
             WindowEvent::RedrawRequested => {
-                if let Some(renderer) = &mut self.renderer {
-                    renderer.render(window);
+                if self.engine.is_running {
+                    let delta_time = self.engine.update();
+
+                    self.application.on_update(
+                        delta_time,
+                        &self.input,
+                    );
+
+                    // Обновляем данные сцены на GPU перед рендерингом.
+                    let scene = self.application.scene();
+
+                    if let Some(renderer) = &mut self.renderer {
+                        renderer.sync_scene(scene);
+                        renderer.render(&window);
+                    }
                 }
             }
 
@@ -104,25 +149,30 @@ impl ApplicationHandler for EngineApp {
     }
 
     fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) {
-        if let Some(window) = &self.window {
-            window.request_redraw();
+        if self.engine.is_running {
+            if let Some(window) = &self.window {
+                window.request_redraw();
+            }
         }
     }
 }
 
-// ------------------------------------------------------------
-// RUN ENGINE
-// ------------------------------------------------------------
-
-pub fn run() {
+pub fn run_with_application<A: Application + 'static>(
+    application: A,
+) {
     let event_loop = EventLoop::new()
         .expect("Failed to create event loop");
 
     event_loop.set_control_flow(ControlFlow::Poll);
 
-    let mut app = EngineApp::new();
+    let mut app = EngineApp::new(Box::new(application));
 
     event_loop
         .run_app(&mut app)
         .expect("Failed to run SIMP Engine");
+}
+
+// Запуск приложения по умолчанию.
+pub fn run() {
+    run_with_application(DefaultApplication::new());
 }

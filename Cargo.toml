@@ -15,3 +15,5 @@ pollster = "1.0.3"
 wgpu = "30.0.2"
 winit = "0.30.13"
 glam = "0.30"
+
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }

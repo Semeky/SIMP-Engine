@@ -3,18 +3,10 @@ struct CameraUniform {
     view_projection: mat4x4<f32>,
 };
 
-@group(0) @binding(0)
-var<uniform> camera: CameraUniform;
-
-
 struct ModelUniform {
     model: mat4x4<f32>,
     normal_matrix: mat4x4<f32>,
 };
-
-@group(1) @binding(0)
-var<uniform> object_model: ModelUniform;
-
 
 struct LightUniform {
     direction: vec4<f32>,
@@ -23,88 +15,168 @@ struct LightUniform {
     parameters: vec4<f32>,
 };
 
-@group(2) @binding(0)
-var<uniform> lighting: LightUniform;
+struct MaterialUniform {
+    albedo: vec4<f32>,
+    parameters: vec4<f32>,
+};
 
+// ------------------------------------------------------------
+// BIND GROUPS
+// ------------------------------------------------------------
+
+@group(0) @binding(0)
+var<uniform> camera: CameraUniform;
+
+@group(1) @binding(0)
+var<uniform> model: ModelUniform;
+
+@group(2) @binding(0)
+var<uniform> light: LightUniform;
+
+@group(3) @binding(0)
+var<uniform> material: MaterialUniform;
+
+@group(3) @binding(1)
+var material_texture: texture_2d<f32>;
+
+@group(3) @binding(2)
+var material_sampler: sampler;
+
+// ------------------------------------------------------------
+// VERTEX INPUT
+// ------------------------------------------------------------
 
 struct VertexInput {
     @location(0) position: vec3<f32>,
     @location(1) normal: vec3<f32>,
+    @location(2) uv: vec2<f32>,
 };
+
+// ------------------------------------------------------------
+// VERTEX OUTPUT
+// ------------------------------------------------------------
 
 struct VertexOutput {
     @builtin(position) clip_position: vec4<f32>,
+
     @location(0) world_position: vec3<f32>,
-    @location(1) normal: vec3<f32>,
+    @location(1) world_normal: vec3<f32>,
+    @location(2) uv: vec2<f32>,
 };
 
+// ------------------------------------------------------------
+// VERTEX SHADER
+// ------------------------------------------------------------
 
 @vertex
 fn vs_main(input: VertexInput) -> VertexOutput {
     var output: VertexOutput;
 
     let world_position =
-        object_model.model * vec4<f32>(input.position, 1.0);
+        model.model * vec4<f32>(input.position, 1.0);
 
     let world_normal =
-        object_model.normal_matrix * vec4<f32>(input.normal, 0.0);
+        model.normal_matrix * vec4<f32>(input.normal, 0.0);
 
     output.clip_position =
         camera.view_projection * world_position;
 
     output.world_position = world_position.xyz;
-    output.normal = normalize(world_normal.xyz);
+
+    output.world_normal = normalize(world_normal.xyz);
+
+    output.uv = input.uv;
 
     return output;
 }
 
+// ------------------------------------------------------------
+// FRAGMENT SHADER
+// ------------------------------------------------------------
 
 @fragment
 fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
-    let normal = normalize(input.normal);
+    // --------------------------------------------------------
+    // TEXTURE
+    // --------------------------------------------------------
 
-    // Направление от поверхности к источнику света
-    let light_direction = normalize(-lighting.direction.xyz);
+    let texture_color = textureSample(
+        material_texture,
+        material_sampler,
+        input.uv
+    ).rgb;
 
-    // Направление от поверхности к камере
+    let albedo = texture_color * material.albedo.rgb;
+
+    // --------------------------------------------------------
+    // NORMAL
+    // --------------------------------------------------------
+
+    let normal = normalize(input.world_normal);
+
+    // --------------------------------------------------------
+    // LIGHT DIRECTION
+    // --------------------------------------------------------
+
+    let light_direction = normalize(-light.direction.xyz);
+
+    // --------------------------------------------------------
+    // VIEW DIRECTION
+    // --------------------------------------------------------
+
     let view_direction = normalize(
-        lighting.camera_position.xyz - input.world_position
+        light.camera_position.xyz - input.world_position
     );
 
-    // Направление отражённого света
-    let reflect_direction = reflect(-light_direction, normal);
+    // --------------------------------------------------------
+    // DIFFUSE LIGHTING
+    // --------------------------------------------------------
 
-    // Базовый цвет материала
-    let albedo = vec3<f32>(0.2, 0.7, 1.0);
-
-    // Ambient
-    let ambient = albedo
-        * lighting.color.rgb
-        * lighting.parameters.x;
-
-    // Diffuse
     let diffuse_factor = max(
         dot(normal, light_direction),
         0.0
     );
 
-    let diffuse = albedo
-        * lighting.color.rgb
-        * diffuse_factor
-        * lighting.parameters.w;
+    let ambient_strength = light.parameters.x;
 
-    // Specular
-    let specular_factor = pow(
-        max(dot(view_direction, reflect_direction), 0.0),
-        lighting.parameters.z
+    let specular_strength = material.parameters.x;
+
+    let shininess = max(material.parameters.y, 1.0);
+
+    let diffuse_strength = light.parameters.w;
+
+    let ambient = albedo * ambient_strength;
+
+    let diffuse =
+        albedo
+        * light.color.rgb
+        * diffuse_factor
+        * diffuse_strength;
+
+    // --------------------------------------------------------
+    // BLINN-PHONG SPECULAR
+    // --------------------------------------------------------
+
+    let halfway_direction = normalize(
+        light_direction + view_direction
     );
 
-    let specular = lighting.color.rgb
+    let specular_factor = pow(
+        max(dot(normal, halfway_direction), 0.0),
+        shininess
+    );
+
+    let specular =
+        light.color.rgb
         * specular_factor
-        * lighting.parameters.y
-        * lighting.parameters.w;
+        * specular_strength
+        * light.parameters.y;
+
+    // --------------------------------------------------------
+    // FINAL COLOR
+    // --------------------------------------------------------
 
     let final_color = ambient + diffuse + specular;
 
-    return vec4<f32>(final_color, 1.0);
+    return vec4<f32>(final_color, material.albedo.a);
 }

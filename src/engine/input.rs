@@ -1,7 +1,7 @@
+
 use std::collections::HashSet;
 
 use winit::{
-    dpi::PhysicalPosition,
     event::{ElementState, MouseButton, WindowEvent},
     keyboard::{KeyCode, PhysicalKey},
 };
@@ -14,7 +14,7 @@ pub struct InputSystem {
 }
 
 impl InputSystem {
-    // Обрабатываем события от окна
+    // Обрабатываем события от окна.
     pub fn process_event(&mut self, event: &WindowEvent) {
         match event {
             WindowEvent::KeyboardInput { event, .. } => {
@@ -58,17 +58,17 @@ impl InputSystem {
         }
     }
 
-    // Проверяем, удерживается ли клавиша
+    // Проверяем, удерживается ли клавиша.
     pub fn is_key_down(&self, key: KeyCode) -> bool {
         self.pressed_keys.contains(&key)
     }
 
-    // Проверяем, удерживается ли кнопка мыши
+    // Проверяем, удерживается ли кнопка мыши.
     pub fn is_mouse_button_down(&self, button: MouseButton) -> bool {
         self.pressed_mouse_buttons.contains(&button)
     }
 
-    // Получаем позицию курсора
+    // Получаем позицию курсора.
     pub fn mouse_position(&self) -> Option<(f64, f64)> {
         self.mouse_position
     }
