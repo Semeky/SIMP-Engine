@@ -86,7 +86,32 @@ impl ApplicationHandler for EngineApp {
         self.window = Some(window);
         self.renderer = Some(renderer);
 
+        // Инициализируем движок.
         self.engine.initialize();
+
+        // Загружаем текстуру через TextureManager.
+        match self.engine.texture_manager.load(
+            "assets/textures/checkerboard.png",
+        ) {
+            Ok(texture) => {
+                println!(
+                    "TextureManager: loaded {}x{} texture",
+                    texture.width(),
+                    texture.height()
+                );
+
+                println!(
+                    "TextureManager: {} texture(s) cached",
+                    self.engine.texture_manager.count()
+                );
+            }
+
+            Err(error) => {
+                eprintln!("TextureManager error: {}", error);
+            }
+        }
+
+        // Запускаем игровое приложение.
         self.application.on_start();
 
         if let Some(window) = &self.window {

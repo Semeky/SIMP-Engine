@@ -1,10 +1,15 @@
 
 use std::time::Instant;
 
+use crate::engine::resources::texture_manager::TextureManager;
+
 pub struct Engine {
     pub name: String,
     pub version: String,
     pub is_running: bool,
+
+    /// Менеджер ресурсов текстур.
+    pub texture_manager: TextureManager,
 
     last_frame: Instant,
     delta_time: f32,
@@ -18,6 +23,8 @@ impl Engine {
             name: String::from("SIMP Engine"),
             version: String::from("0.1.0"),
             is_running: false,
+
+            texture_manager: TextureManager::new(),
 
             last_frame: Instant::now(),
             delta_time: 0.0,
