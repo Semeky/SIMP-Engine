@@ -8,7 +8,8 @@ use glam::{Quat, Vec3};
 use wgpu::util::DeviceExt;
 use winit::{dpi::PhysicalSize, window::Window};
 
-use crate::engine::scene::mesh::MeshVertex;
+use crate::engine::resources::texture_manager::TextureManager;
+use crate::engine::scene::mesh::{Mesh, MeshVertex};
 use crate::engine::scene::{
     Camera,
     DirectionalLight,
@@ -86,14 +87,28 @@ struct MaterialGpuResources {
 }
 
 // ------------------------------------------------------------
+// GPU MESH
+// ------------------------------------------------------------
+
+struct GpuMesh {
+    // Удерживаем Arc, чтобы ресурс меша оставался жив,
+    // пока соответствующая запись находится в GPU-кэше.
+    _mesh: Arc<Mesh>,
+
+    vertex_buffer: wgpu::Buffer,
+    index_buffer: wgpu::Buffer,
+    index_count: u32,
+}
+
+// ------------------------------------------------------------
 // GPU OBJECT
 // ------------------------------------------------------------
 
 struct GpuObject {
-    vertex_buffer: wgpu::Buffer,
-    index_buffer: wgpu::Buffer,
-    index_count: u32,
+    // Ключ общего меша в GPU-кэше.
+    mesh_key: usize,
 
+    // Индивидуальные ресурсы объекта.
     model_buffer: wgpu::Buffer,
     model_bind_group: wgpu::BindGroup,
 
@@ -128,8 +143,12 @@ pub struct GpuRenderer {
     light_buffer: wgpu::Buffer,
     light_bind_group: wgpu::BindGroup,
 
+    // GPU-представления отдельных объектов.
     objects: HashMap<u64, GpuObject>,
     object_order: Vec<u64>,
+
+    // Общие GPU-буферы геометрии.
+    mesh_cache: HashMap<usize, GpuMesh>,
 
     _depth_texture: wgpu::Texture,
     depth_view: wgpu::TextureView,
@@ -294,10 +313,14 @@ impl GpuRenderer {
         material_layout: &wgpu::BindGroupLayout,
         material_buffer: &wgpu::Buffer,
         texture_path: Option<String>,
+        texture_manager: &mut TextureManager,
     ) -> MaterialGpuResources {
+        // Получаем пиксели из TextureManager.
+        // Менеджер загрузит изображение только один раз.
         let (width, height, pixels) =
             if let Some(path) = texture_path.as_deref() {
-                let image = image::open(path)
+                let texture = texture_manager
+                    .load(path)
                     .unwrap_or_else(|error| {
                         panic!(
                             "Failed to load material texture '{}': {}",
@@ -306,12 +329,10 @@ impl GpuRenderer {
                         );
                     });
 
-                let rgba = image.to_rgba8();
-
                 (
-                    rgba.width(),
-                    rgba.height(),
-                    rgba.into_raw(),
+                    texture.width(),
+                    texture.height(),
+                    texture.pixels().to_vec(),
                 )
             } else {
                 (
@@ -387,10 +408,6 @@ impl GpuRenderer {
             },
         );
 
-        // Binding 0: material uniform
-        // Binding 1: texture
-        // Binding 2: sampler
-
         let bind_group = device.create_bind_group(
             &wgpu::BindGroupDescriptor {
                 label: Some("Material Bind Group"),
@@ -429,12 +446,55 @@ impl GpuRenderer {
     }
 
     // --------------------------------------------------------
+    // GPU MESH CACHE
+    // --------------------------------------------------------
+
+    fn get_or_upload_mesh(
+        device: &wgpu::Device,
+        mesh_cache: &mut HashMap<usize, GpuMesh>,
+        mesh: Arc<Mesh>,
+    ) -> usize {
+        // Адрес общего Arc<Mesh> служит ключом кэша.
+        let mesh_key = Arc::as_ptr(&mesh) as usize;
+
+        if !mesh_cache.contains_key(&mesh_key) {
+            let vertex_buffer = device.create_buffer_init(
+                &wgpu::util::BufferInitDescriptor {
+                    label: Some("Shared Mesh Vertex Buffer"),
+                    contents: bytemuck::cast_slice(&mesh.vertices),
+                    usage: wgpu::BufferUsages::VERTEX,
+                },
+            );
+
+            let index_buffer = device.create_buffer_init(
+                &wgpu::util::BufferInitDescriptor {
+                    label: Some("Shared Mesh Index Buffer"),
+                    contents: bytemuck::cast_slice(&mesh.indices),
+                    usage: wgpu::BufferUsages::INDEX,
+                },
+            );
+
+            let gpu_mesh = GpuMesh {
+                index_count: mesh.indices.len() as u32,
+                _mesh: mesh,
+                vertex_buffer,
+                index_buffer,
+            };
+
+            mesh_cache.insert(mesh_key, gpu_mesh);
+        }
+
+        mesh_key
+    }
+
+    // --------------------------------------------------------
     // INITIALIZATION
     // --------------------------------------------------------
 
     pub async fn new(
         window: Arc<Window>,
         scene: &Scene,
+        texture_manager: &mut TextureManager,
     ) -> Self {
         let instance = wgpu::Instance::new(
             wgpu::InstanceDescriptor::new_without_display_handle(),
@@ -574,7 +634,6 @@ impl GpuRenderer {
                 label: Some("Material Bind Group Layout"),
 
                 entries: &[
-                    // Binding 0: Material Uniform Buffer
                     wgpu::BindGroupLayoutEntry {
                         binding: 0,
                         visibility: wgpu::ShaderStages::FRAGMENT,
@@ -588,7 +647,6 @@ impl GpuRenderer {
                         count: None,
                     },
 
-                    // Binding 1: Texture
                     wgpu::BindGroupLayoutEntry {
                         binding: 1,
                         visibility: wgpu::ShaderStages::FRAGMENT,
@@ -604,7 +662,6 @@ impl GpuRenderer {
                         count: None,
                     },
 
-                    // Binding 2: Sampler
                     wgpu::BindGroupLayoutEntry {
                         binding: 2,
                         visibility: wgpu::ShaderStages::FRAGMENT,
@@ -763,12 +820,13 @@ impl GpuRenderer {
         // UPLOAD SCENE
         // ----------------------------------------------------
 
-        let (objects, object_order) = Self::upload_scene(
+        let (objects, object_order, mesh_cache) = Self::upload_scene(
             &device,
             &queue,
             &model_layout,
             &material_layout,
             scene,
+            texture_manager,
         );
 
         let (depth_texture, depth_view) =
@@ -794,6 +852,7 @@ impl GpuRenderer {
             light_bind_group,
             objects,
             object_order,
+            mesh_cache,
             _depth_texture: depth_texture,
             depth_view,
         }
@@ -809,9 +868,15 @@ impl GpuRenderer {
         model_layout: &wgpu::BindGroupLayout,
         material_layout: &wgpu::BindGroupLayout,
         scene: &Scene,
-    ) -> (HashMap<u64, GpuObject>, Vec<u64>) {
+        texture_manager: &mut TextureManager,
+    ) -> (
+        HashMap<u64, GpuObject>,
+        Vec<u64>,
+        HashMap<usize, GpuMesh>,
+    ) {
         let mut objects = HashMap::new();
         let mut object_order = Vec::new();
+        let mut mesh_cache = HashMap::new();
 
         for object in scene.iter() {
             let Some(mesh_renderer) =
@@ -822,22 +887,22 @@ impl GpuRenderer {
 
             let id = object.id();
 
-            objects.insert(
-                id,
-                Self::upload_object(
-                    device,
-                    queue,
-                    model_layout,
-                    material_layout,
-                    object,
-                    mesh_renderer,
-                ),
+            let gpu_object = Self::upload_object(
+                device,
+                queue,
+                model_layout,
+                material_layout,
+                object,
+                mesh_renderer,
+                texture_manager,
+                &mut mesh_cache,
             );
 
+            objects.insert(id, gpu_object);
             object_order.push(id);
         }
 
-        (objects, object_order)
+        (objects, object_order, mesh_cache)
     }
 
     // --------------------------------------------------------
@@ -851,23 +916,13 @@ impl GpuRenderer {
         material_layout: &wgpu::BindGroupLayout,
         object: &GameObject,
         mesh_renderer: &MeshRenderer,
+        texture_manager: &mut TextureManager,
+        mesh_cache: &mut HashMap<usize, GpuMesh>,
     ) -> GpuObject {
-        let mesh = mesh_renderer.mesh();
-
-        let vertex_buffer = device.create_buffer_init(
-            &wgpu::util::BufferInitDescriptor {
-                label: Some("Object Vertex Buffer"),
-                contents: bytemuck::cast_slice(&mesh.vertices),
-                usage: wgpu::BufferUsages::VERTEX,
-            },
-        );
-
-        let index_buffer = device.create_buffer_init(
-            &wgpu::util::BufferInitDescriptor {
-                label: Some("Object Index Buffer"),
-                contents: bytemuck::cast_slice(&mesh.indices),
-                usage: wgpu::BufferUsages::INDEX,
-            },
+        let mesh_key = Self::get_or_upload_mesh(
+            device,
+            mesh_cache,
+            mesh_renderer.shared_mesh(),
         );
 
         let model_matrix = object.transform.model_matrix();
@@ -923,12 +978,11 @@ impl GpuRenderer {
             material_layout,
             &material_buffer,
             texture_path,
+            texture_manager,
         );
 
         GpuObject {
-            vertex_buffer,
-            index_buffer,
-            index_count: mesh.indices.len() as u32,
+            mesh_key,
 
             model_buffer,
             model_bind_group,
@@ -984,7 +1038,11 @@ impl GpuRenderer {
     // SCENE SYNCHRONIZATION
     // --------------------------------------------------------
 
-    pub fn sync_scene(&mut self, scene: &Scene) {
+    pub fn sync_scene(
+        &mut self,
+        scene: &Scene,
+        texture_manager: &mut TextureManager,
+    ) {
         let aspect_ratio =
             self.config.width as f32 / self.config.height as f32;
 
@@ -1016,10 +1074,24 @@ impl GpuRenderer {
             .map(|object| object.id())
             .collect();
 
+        // Удаляем GPU-объекты, которых больше нет в сцене.
         self.objects
             .retain(|id, _| renderable_ids.contains(id));
 
         self.object_order.clear();
+
+        // Собираем ключи мешей, используемых текущей сценой.
+        let active_mesh_keys: HashSet<usize> = scene
+            .iter()
+            .filter_map(|object| {
+                let mesh_renderer =
+                    object.get_component::<MeshRenderer>()?;
+
+                let mesh = mesh_renderer.shared_mesh();
+
+                Some(Arc::as_ptr(&mesh) as usize)
+            })
+            .collect();
 
         for object in scene.iter() {
             let Some(mesh_renderer) =
@@ -1030,7 +1102,21 @@ impl GpuRenderer {
 
             let id = object.id();
 
-            if !self.objects.contains_key(&id) {
+            let mesh_key = Self::get_or_upload_mesh(
+                &self.device,
+                &mut self.mesh_cache,
+                mesh_renderer.shared_mesh(),
+            );
+
+            // Если объект новый или его меш изменился,
+            // обновляем GPU-представление объекта.
+            let needs_upload = self
+                .objects
+                .get(&id)
+                .map(|gpu_object| gpu_object.mesh_key != mesh_key)
+                .unwrap_or(true);
+
+            if needs_upload {
                 let gpu_object = Self::upload_object(
                     &self.device,
                     &self.queue,
@@ -1038,6 +1124,8 @@ impl GpuRenderer {
                     &self.material_layout,
                     object,
                     mesh_renderer,
+                    texture_manager,
+                    &mut self.mesh_cache,
                 );
 
                 self.objects.insert(id, gpu_object);
@@ -1077,6 +1165,7 @@ impl GpuRenderer {
                         &self.material_layout,
                         &gpu_object.material_buffer,
                         texture_path,
+                        texture_manager,
                     );
 
                     gpu_object.material_bind_group = resources.bind_group;
@@ -1089,6 +1178,10 @@ impl GpuRenderer {
 
             self.object_order.push(id);
         }
+
+        // Удаляем GPU-меши, которые больше не используются сценой.
+        self.mesh_cache
+            .retain(|mesh_key, _| active_mesh_keys.contains(mesh_key));
     }
 
     // --------------------------------------------------------
@@ -1229,6 +1322,10 @@ impl GpuRenderer {
                     continue;
                 };
 
+                let Some(mesh) = self.mesh_cache.get(&object.mesh_key) else {
+                    continue;
+                };
+
                 render_pass.set_bind_group(
                     1,
                     &object.model_bind_group,
@@ -1243,16 +1340,16 @@ impl GpuRenderer {
 
                 render_pass.set_vertex_buffer(
                     0,
-                    object.vertex_buffer.slice(..),
+                    mesh.vertex_buffer.slice(..),
                 );
 
                 render_pass.set_index_buffer(
-                    object.index_buffer.slice(..),
+                    mesh.index_buffer.slice(..),
                     wgpu::IndexFormat::Uint16,
                 );
 
                 render_pass.draw_indexed(
-                    0..object.index_count,
+                    0..mesh.index_count,
                     0,
                     0..1,
                 );

@@ -3,6 +3,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use glam::Vec3;
 
+use crate::engine::resources::mesh_manager::MeshManager;
+
 use super::{
     Component,
     ComponentStorage,
@@ -39,6 +41,28 @@ impl GameObject {
         object.add_component(Material::default());
 
         object
+    }
+
+    /// Создаёт объект с мешем из MeshManager.
+    pub fn from_mesh_manager(
+        name: impl Into<String>,
+        mesh_manager: &MeshManager,
+        mesh_name: &str,
+        transform: Transform,
+    ) -> Result<Self, String> {
+        let mesh = mesh_manager
+            .get(mesh_name)
+            .ok_or_else(|| {
+                format!("Mesh '{}' not found in MeshManager", mesh_name)
+            })?;
+
+        let mesh_renderer = MeshRenderer::from_shared(mesh);
+
+        Ok(Self::with_mesh_renderer(
+            name,
+            mesh_renderer,
+            transform,
+        ))
     }
 
     /// Создаёт пустой объект без компонентов.

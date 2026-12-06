@@ -1,7 +1,10 @@
 
 use std::time::Instant;
 
-use crate::engine::resources::texture_manager::TextureManager;
+use crate::engine::resources::{
+    mesh_manager::MeshManager,
+    texture_manager::TextureManager,
+};
 
 pub struct Engine {
     pub name: String,
@@ -10,6 +13,9 @@ pub struct Engine {
 
     /// Менеджер ресурсов текстур.
     pub texture_manager: TextureManager,
+
+    /// Менеджер ресурсов мешей.
+    pub mesh_manager: MeshManager,
 
     last_frame: Instant,
     delta_time: f32,
@@ -25,6 +31,7 @@ impl Engine {
             is_running: false,
 
             texture_manager: TextureManager::new(),
+            mesh_manager: MeshManager::new(),
 
             last_frame: Instant::now(),
             delta_time: 0.0,

@@ -14,7 +14,7 @@ use crate::engine::{
     core::Engine,
     input::InputSystem,
     renderer::gpu::GpuRenderer,
-    scene::Scene,
+    scene::{Mesh, Scene},
 };
 
 // Запасное приложение по умолчанию.
@@ -56,6 +56,23 @@ impl EngineApp {
             application,
         }
     }
+
+    /// Регистрирует стандартные ресурсы движка.
+    fn register_default_meshes(&mut self) {
+        if !self.engine.mesh_manager.contains("cube") {
+            self.engine.mesh_manager.add(
+                "cube",
+                Mesh::cube(),
+            );
+        }
+
+        if !self.engine.mesh_manager.contains("sphere") {
+            self.engine.mesh_manager.add(
+                "sphere",
+                Mesh::sphere(),
+            );
+        }
+    }
 }
 
 impl ApplicationHandler for EngineApp {
@@ -75,44 +92,45 @@ impl ApplicationHandler for EngineApp {
                 .expect("Failed to create window"),
         );
 
-        // Получаем сцену непосредственно из игрового приложения.
+        // Инициализируем движок.
+        self.engine.initialize();
+
+        // Регистрируем стандартные меши.
+        self.register_default_meshes();
+
+        // Инициализируем игровое приложение.
+        self.application.on_initialize(
+            &mut self.engine.mesh_manager,
+            &mut self.engine.texture_manager,
+        );
+
+        // Получаем подготовленную сцену.
         let scene = self.application.scene();
 
-        // Передаём игровую сцену GPU-рендереру.
+        // Создаём GPU Renderer.
         let renderer = pollster::block_on(
-            GpuRenderer::new(window.clone(), scene),
+            GpuRenderer::new(
+                window.clone(),
+                scene,
+                &mut self.engine.texture_manager,
+            ),
         );
 
         self.window = Some(window);
         self.renderer = Some(renderer);
 
-        // Инициализируем движок.
-        self.engine.initialize();
-
-        // Загружаем текстуру через TextureManager.
-        match self.engine.texture_manager.load(
-            "assets/textures/checkerboard.png",
-        ) {
-            Ok(texture) => {
-                println!(
-                    "TextureManager: loaded {}x{} texture",
-                    texture.width(),
-                    texture.height()
-                );
-
-                println!(
-                    "TextureManager: {} texture(s) cached",
-                    self.engine.texture_manager.count()
-                );
-            }
-
-            Err(error) => {
-                eprintln!("TextureManager error: {}", error);
-            }
-        }
-
-        // Запускаем игровое приложение.
+        // Запускаем приложение.
         self.application.on_start();
+
+        println!(
+            "MeshManager: {} mesh(es) registered",
+            self.engine.mesh_manager.count()
+        );
+
+        println!(
+            "TextureManager: {} texture(s) cached",
+            self.engine.texture_manager.count()
+        );
 
         if let Some(window) = &self.window {
             window.request_redraw();
@@ -133,6 +151,7 @@ impl ApplicationHandler for EngineApp {
             return;
         }
 
+        // Передаём событие системе ввода.
         self.input.process_event(&event);
 
         match event {
@@ -154,16 +173,27 @@ impl ApplicationHandler for EngineApp {
                 if self.engine.is_running {
                     let delta_time = self.engine.update();
 
-                    self.application.on_update(
+                    // Обновляем игровое приложение.
+                    self.application.on_update_with_resources(
                         delta_time,
                         &self.input,
+                        &self.engine.mesh_manager,
+                        &self.engine.texture_manager,
                     );
 
-                    // Обновляем данные сцены на GPU перед рендерингом.
+                    // Сбрасываем перемещение мыши после обработки кадра.
+                    self.input.reset_mouse_delta();
+
+                    // Получаем обновлённую сцену.
                     let scene = self.application.scene();
 
+                    // Синхронизируем GPU и отрисовываем сцену.
                     if let Some(renderer) = &mut self.renderer {
-                        renderer.sync_scene(scene);
+                        renderer.sync_scene(
+                            scene,
+                            &mut self.engine.texture_manager,
+                        );
+
                         renderer.render(&window);
                     }
                 }
@@ -182,6 +212,7 @@ impl ApplicationHandler for EngineApp {
     }
 }
 
+/// Запуск пользовательского игрового приложения.
 pub fn run_with_application<A: Application + 'static>(
     application: A,
 ) {
